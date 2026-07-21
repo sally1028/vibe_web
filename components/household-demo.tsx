@@ -1,16 +1,18 @@
 "use client";
 
 import {
+  ArrowLeft,
   CalendarBlank,
   ChartBar,
   Check,
+  CheckCircle,
   CheckSquare,
   Clock,
   Drop,
   ForkKnife,
   House,
   HouseLine,
-  ListBullets,
+  PencilSimple,
   Plus,
   Sparkle,
   TShirt,
@@ -26,18 +28,42 @@ import {
   initialRecords,
   MemberId,
   members,
-  weeklyScores,
 } from "@/lib/mock-data";
 
-export type TabId = "today" | "chores" | "records" | "reports";
-type Period = "本周" | "本月" | "今年";
+export type TabId = "today" | "chores" | "history";
+type Period = "本周" | "本月" | "全部";
+type ChoreSheetState = { mode: "create" } | { mode: "edit"; chore: Chore };
 
 const tabs: Array<{ id: TabId; label: string; icon: typeof House }> = [
   { id: "today", label: "今日", icon: House },
   { id: "chores", label: "家务", icon: CheckSquare },
-  { id: "records", label: "记录", icon: ListBullets },
-  { id: "reports", label: "报表", icon: ChartBar },
+  { id: "history", label: "历史", icon: ChartBar },
 ];
+
+const formatPoints = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(1));
+
+function pointsForMember(record: ChoreRecord) {
+  return record.totalPoints / record.memberIds.length;
+}
+
+function memberTotalsFor(records: ChoreRecord[]) {
+  return records.reduce<Record<MemberId, number>>(
+    (totals, record) => {
+      const share = pointsForMember(record);
+      record.memberIds.forEach((memberId) => {
+        totals[memberId] += share;
+      });
+      return totals;
+    },
+    { chenghui: 0, partner: 0 },
+  );
+}
+
+function dayLabel(daysAgo: number) {
+  if (daysAgo === 0) return "今天";
+  if (daysAgo === 1) return "昨天";
+  return `${daysAgo} 天前`;
+}
 
 function ChoreGlyph({ icon, size = 22 }: { icon: ChoreIcon; size?: number }) {
   const props = { size, weight: "bold" as const };
@@ -51,102 +77,108 @@ function ChoreGlyph({ icon, size = 22 }: { icon: ChoreIcon; size?: number }) {
 
 export function HouseholdDemo({ initialTab = "today" }: { initialTab?: TabId }) {
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
-  const [activeMember, setActiveMember] = useState<MemberId>("chenghui");
+  const [isRecording, setIsRecording] = useState(false);
   const [chores, setChores] = useState<Chore[]>(initialChores);
   const [records, setRecords] = useState<ChoreRecord[]>(initialRecords);
-  const [period, setPeriod] = useState<Period>("本周");
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheet, setSheet] = useState<ChoreSheetState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-
-  const todayTotals = useMemo(() => {
-    const today = records.filter((record) => record.day === "今天");
-    return {
-      chenghui: today.filter((record) => record.memberId === "chenghui").reduce((sum, record) => sum + record.points, 0),
-      partner: today.filter((record) => record.memberId === "partner").reduce((sum, record) => sum + record.points, 0),
-    };
-  }, [records]);
 
   const showToast = (message: string) => {
     setToast(message);
     window.setTimeout(() => setToast(null), 2200);
   };
 
-  const addRecord = (chore: Chore) => {
-    const now = new Date();
-    const time = now.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-    setRecords((current) => [
-      {
-        id: `r-${Date.now()}`,
-        choreId: chore.id,
-        choreName: chore.name,
-        memberId: activeMember,
-        points: chore.points,
-        time,
-        day: "今天",
-      },
-      ...current,
-    ]);
-    const member = members.find((item) => item.id === activeMember);
-    showToast(`${member?.name ?? "成员"}完成了${chore.name}，增加 ${chore.points} 分`);
-  };
-
-  const deleteRecord = (recordId: string) => {
-    setRecords((current) => current.filter((record) => record.id !== recordId));
-    showToast("这条记录已删除");
-  };
-
-  const addChore = (event: FormEvent<HTMLFormElement>) => {
+  const saveChore = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const name = String(form.get("name") ?? "").trim();
+    const category = String(form.get("category") ?? "").trim();
     const points = Number(form.get("points"));
-    if (!name || !Number.isFinite(points) || points < 1) return;
-    setChores((current) => [
-      ...current,
-      { id: `chore-${Date.now()}`, name, category: "自定义", points, icon: "tidy" },
-    ]);
-    setSheetOpen(false);
-    showToast(`已添加家务：${name}`);
+    if (!name || !category || !Number.isFinite(points) || points <= 0) return;
+
+    if (sheet?.mode === "edit") {
+      const updated = { ...sheet.chore, name, category, points };
+      setChores((current) => current.map((chore) => (chore.id === updated.id ? updated : chore)));
+      showToast(`已更新家务：${name}`);
+    } else {
+      setChores((current) => [
+        ...current,
+        { id: `chore-${Date.now()}`, name, category, points, icon: "tidy" },
+      ]);
+      showToast(`已添加家务：${name}`);
+    }
+    setSheet(null);
+  };
+
+  const deleteChore = (chore: Chore) => {
+    setChores((current) => current.filter((item) => item.id !== chore.id));
+    setSheet(null);
+    showToast(`已移除家务：${chore.name}，历史记录保持不变`);
+  };
+
+  const addRecord = (chore: Chore, memberIds: MemberId[]) => {
+    if (memberIds.length === 0) return;
+    const now = new Date();
+    const record: ChoreRecord = {
+      id: `record-${Date.now()}`,
+      choreId: chore.id,
+      choreName: chore.name,
+      choreCategory: chore.category,
+      memberIds,
+      totalPoints: chore.points,
+      time: now.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }),
+      daysAgo: 0,
+    };
+    setRecords((current) => [record, ...current]);
+    setIsRecording(false);
+    setActiveTab("today");
+    const names = memberIds.map((id) => members.find((member) => member.id === id)?.name).join("、");
+    showToast(`${names}完成${chore.name}，每人 ${formatPoints(chore.points / memberIds.length)} 分`);
   };
 
   return (
     <main className="site-stage">
       <section className="app-shell" aria-label="一起做家务前端演示">
         <div className="app-content">
-          {activeTab === "today" && (
-            <TodayView
-              activeMember={activeMember}
-              chores={chores}
-              records={records}
-              totals={todayTotals}
-              onMemberChange={setActiveMember}
-              onAddRecord={addRecord}
-              onShowRecords={() => setActiveTab("records")}
-            />
+          {isRecording ? (
+            <RecordView chores={chores} onBack={() => setIsRecording(false)} onComplete={addRecord} />
+          ) : (
+            <>
+              {activeTab === "today" && <TodayView records={records} onShowHistory={() => setActiveTab("history")} />}
+              {activeTab === "chores" && (
+                <ChoresView chores={chores} onAdd={() => setSheet({ mode: "create" })} onEdit={(chore) => setSheet({ mode: "edit", chore })} />
+              )}
+              {activeTab === "history" && <HistoryView records={records} />}
+            </>
           )}
-          {activeTab === "chores" && <ChoresView chores={chores} onAdd={() => setSheetOpen(true)} onRecord={addRecord} />}
-          {activeTab === "records" && <RecordsView records={records} onDelete={deleteRecord} />}
-          {activeTab === "reports" && <ReportsView period={period} onPeriodChange={setPeriod} />}
         </div>
 
-        <nav className="bottom-nav" aria-label="主要导航">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                className={selected ? "nav-item active" : "nav-item"}
-                key={tab.id}
-                type="button"
-                aria-current={selected ? "page" : undefined}
-                onClick={() => setActiveTab(tab.id)}
-              >
-                <Icon size={23} weight={selected ? "fill" : "regular"} />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        {!isRecording && (
+          <button className="record-fab" type="button" onClick={() => setIsRecording(true)} aria-label="记一笔">
+            <Plus size={27} weight="bold" />
+          </button>
+        )}
+
+        {!isRecording && (
+          <nav className="bottom-nav" aria-label="主要导航">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  className={selected ? "nav-item active" : "nav-item"}
+                  key={tab.id}
+                  type="button"
+                  aria-current={selected ? "page" : undefined}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  <Icon size={23} weight={selected ? "fill" : "regular"} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         {toast && (
           <div className="toast" role="status">
@@ -155,216 +187,265 @@ export function HouseholdDemo({ initialTab = "today" }: { initialTab?: TabId }) 
           </div>
         )}
 
-        {sheetOpen && (
-          <div className="sheet-backdrop" role="presentation" onMouseDown={() => setSheetOpen(false)}>
-            <section className="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="new-chore-title" onMouseDown={(event) => event.stopPropagation()}>
-              <header className="sheet-header">
-                <div>
-                  <p className="section-kicker">家务模块</p>
-                  <h2 id="new-chore-title">添加一项家务</h2>
-                </div>
-                <button className="icon-button" type="button" onClick={() => setSheetOpen(false)} aria-label="关闭">
-                  <X size={21} />
-                </button>
-              </header>
-              <form className="chore-form" onSubmit={addChore}>
-                <label>
-                  <span>家务名称</span>
-                  <input name="name" placeholder="例如：擦窗户" autoFocus required />
-                </label>
-                <label>
-                  <span>默认积分</span>
-                  <input name="points" type="number" min="1" max="99" defaultValue="3" required />
-                </label>
-                <button className="primary-button" type="submit">保存家务</button>
-              </form>
-            </section>
-          </div>
+        {sheet && (
+          <ChoreSheet
+            state={sheet}
+            onClose={() => setSheet(null)}
+            onSubmit={saveChore}
+            onDelete={deleteChore}
+          />
         )}
       </section>
     </main>
   );
 }
 
-function TodayView({
-  activeMember,
-  chores,
-  records,
-  totals,
-  onMemberChange,
-  onAddRecord,
-  onShowRecords,
-}: {
-  activeMember: MemberId;
-  chores: Chore[];
-  records: ChoreRecord[];
-  totals: Record<MemberId, number>;
-  onMemberChange: (id: MemberId) => void;
-  onAddRecord: (chore: Chore) => void;
-  onShowRecords: () => void;
-}) {
-  const todayCount = records.filter((record) => record.day === "今天").length;
-  const difference = Math.abs(totals.chenghui - totals.partner);
-  const leader = totals.chenghui === totals.partner ? null : totals.chenghui > totals.partner ? "程慧" : "搭档";
+function TodayView({ records, onShowHistory }: { records: ChoreRecord[]; onShowHistory: () => void }) {
+  const todayRecords = records.filter((record) => record.daysAgo === 0);
+  const totals = memberTotalsFor(todayRecords);
+  const date = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "long" }).format(new Date());
+
   return (
     <div className="screen screen-enter">
       <header className="topbar">
         <div>
-          <p className="date-line">7 月 10 日 · 星期五</p>
-          <h1>今天的家，一起维护</h1>
+          <p className="date-line">{date}</p>
+          <h1>今日</h1>
         </div>
-        <button className="avatar-button" type="button" aria-label="当前用户：程慧">慧</button>
+        <div className="household-mark" aria-label="当前家庭：程慧和搭档">
+          <span>慧</span><span>伴</span>
+        </div>
       </header>
 
       <section className="score-panel" aria-labelledby="today-score-title">
         <div className="panel-heading">
           <div>
             <p className="section-kicker">今日积分</p>
-            <h2 id="today-score-title">已经完成 {todayCount} 项家务</h2>
+            <h2 id="today-score-title">{todayRecords.length} 笔完成记录</h2>
           </div>
           <CalendarBlank size={22} />
         </div>
         <div className="score-grid">
           {members.map((member) => (
-            <div className="member-score" key={member.id}>
-              <span className="member-name"><i style={{ backgroundColor: member.color }}>{member.shortName}</i>{member.name}</span>
-              <strong style={{ color: member.color }}>{totals[member.id]}</strong>
+            <div className={`member-score member-${member.id}`} key={member.id}>
+              <span className="member-name"><i>{member.shortName}</i>{member.name}</span>
+              <strong>{formatPoints(totals[member.id])}</strong>
               <small>分</small>
             </div>
           ))}
         </div>
-        <p className="score-note">{leader ? `${leader}今天暂时多 ${difference} 分，每一项劳动都已经记下。` : "今天积分相同，每一项劳动都已经记下。"}</p>
+        <p className="score-note">共同完成的家务按参与人数平均分配，保留半分。</p>
       </section>
 
-      <section className="section-block">
-        <div className="section-title-row">
-          <div>
-            <h2>记一笔</h2>
-            <p>先选择这项家务是谁完成的</p>
-          </div>
-          <div className="member-switch" aria-label="选择记录人">
-            {members.map((member) => (
-              <button
-                key={member.id}
-                type="button"
-                className={activeMember === member.id ? "selected" : ""}
-                onClick={() => onMemberChange(member.id)}
-              >
-                {member.name}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="quick-grid">
-          {chores.slice(0, 4).map((chore) => (
-            <button className="quick-chore" type="button" key={chore.id} onClick={() => onAddRecord(chore)}>
-              <span className="chore-icon"><ChoreGlyph icon={chore.icon} /></span>
-              <span className="quick-copy"><strong>{chore.name}</strong><small>{chore.category}</small></span>
-              <span className="point-value">+{chore.points}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="section-block recent-section">
+      <section className="section-block today-records">
         <div className="section-title-row compact">
-          <div><h2>最近记录</h2><p>两个人都能看到</p></div>
-          <button className="text-button" type="button" onClick={onShowRecords}>全部记录</button>
+          <div><h2>今日记录</h2><p>按完成时间排列</p></div>
+          <button className="text-button" type="button" onClick={onShowHistory}>查看历史</button>
         </div>
-        <RecordList records={records.filter((record) => record.day === "今天").slice(0, 3)} />
+        {todayRecords.length > 0 ? (
+          <RecordList records={todayRecords} />
+        ) : (
+          <EmptyState title="今天还没有记录" description="点击右下角加号，记录第一项家务。" />
+        )}
       </section>
     </div>
   );
 }
 
-function ChoresView({ chores, onAdd, onRecord }: { chores: Chore[]; onAdd: () => void; onRecord: (chore: Chore) => void }) {
-  return (
-    <div className="screen screen-enter">
-      <PageHeader kicker="家务模块" title="家里的事情，拆清楚" description="积分只是参考，先让每一份劳动都被看见。" />
-      <button className="primary-button add-button" type="button" onClick={onAdd}><Plus size={19} weight="bold" />添加家务</button>
-      <div className="chore-list">
-        {chores.map((chore) => (
-          <article className="chore-row" key={chore.id}>
-            <span className="chore-icon large"><ChoreGlyph icon={chore.icon} size={23} /></span>
-            <div className="chore-row-copy"><strong>{chore.name}</strong><span>{chore.category} · 中等频率</span></div>
-            <strong className="chore-points">{chore.points}<small> 分</small></strong>
-            <button className="small-action" type="button" onClick={() => onRecord(chore)}>记录</button>
-          </article>
-        ))}
-      </div>
-    </div>
-  );
-}
+function RecordView({ chores, onBack, onComplete }: { chores: Chore[]; onBack: () => void; onComplete: (chore: Chore, memberIds: MemberId[]) => void }) {
+  const [selectedChoreId, setSelectedChoreId] = useState<string | null>(null);
+  const [selectedMemberIds, setSelectedMemberIds] = useState<MemberId[]>(["chenghui"]);
+  const selectedChore = chores.find((chore) => chore.id === selectedChoreId);
 
-function RecordsView({ records, onDelete }: { records: ChoreRecord[]; onDelete: (id: string) => void }) {
-  const [filter, setFilter] = useState<"全部" | MemberId>("全部");
-  const filtered = filter === "全部" ? records : records.filter((record) => record.memberId === filter);
+  const toggleMember = (memberId: MemberId) => {
+    setSelectedMemberIds((current) => current.includes(memberId) ? current.filter((id) => id !== memberId) : [...current, memberId]);
+  };
+
   return (
-    <div className="screen screen-enter">
-      <PageHeader kicker="家务记录" title="每一笔，都有时间" description="查看、筛选和管理已经完成的家务。" />
-      <div className="filter-tabs" aria-label="筛选记录">
-        {(["全部", "chenghui", "partner"] as const).map((value) => {
-          const label = value === "全部" ? "全部" : members.find((member) => member.id === value)?.name;
-          return <button key={value} className={filter === value ? "active" : ""} type="button" onClick={() => setFilter(value)}>{label}</button>;
-        })}
-      </div>
-      {filtered.length === 0 ? (
-        <div className="empty-state"><CheckSquare size={32} /><h2>这里还没有记录</h2><p>完成一项家务后，它会出现在这里。</p></div>
-      ) : (
-        <div className="record-groups">
-          {(["今天", "昨天"] as const).map((day) => {
-            const dayRecords = filtered.filter((record) => record.day === day);
-            if (dayRecords.length === 0) return null;
+    <div className="screen record-screen screen-enter">
+      <header className="record-header">
+        <button className="icon-button" type="button" onClick={onBack} aria-label="返回">
+          <ArrowLeft size={21} />
+        </button>
+        <div><p className="section-kicker">记一笔</p><h1>谁完成了什么</h1></div>
+      </header>
+
+      <section className="record-step" aria-labelledby="member-step-title">
+        <div className="step-heading"><span>1</span><div><h2 id="member-step-title">选择成员</h2><p>可以选择多人，积分会平均分配</p></div></div>
+        <div className="member-picker">
+          {members.map((member) => {
+            const selected = selectedMemberIds.includes(member.id);
             return (
-              <section key={day}>
-                <h2 className="day-heading">{day}<span>{dayRecords.length} 条</span></h2>
-                <RecordList records={dayRecords} editable onDelete={onDelete} />
-              </section>
+              <button className={selected ? `selected member-${member.id}` : `member-${member.id}`} type="button" key={member.id} onClick={() => toggleMember(member.id)} aria-pressed={selected}>
+                <i>{member.shortName}</i><span><strong>{member.name}</strong><small>{selected ? "已选择" : "点击选择"}</small></span>
+                <CheckCircle size={22} weight={selected ? "fill" : "regular"} />
+              </button>
             );
           })}
         </div>
+      </section>
+
+      <section className="record-step" aria-labelledby="chore-step-title">
+        <div className="step-heading"><span>2</span><div><h2 id="chore-step-title">选择家务</h2><p>显示当前维护的全部家务</p></div></div>
+        {chores.length > 0 ? (
+          <div className="record-chore-list">
+            {chores.map((chore) => {
+              const selected = selectedChoreId === chore.id;
+              return (
+                <button className={selected ? "record-chore selected" : "record-chore"} type="button" key={chore.id} onClick={() => setSelectedChoreId(chore.id)} aria-pressed={selected}>
+                  <span className="chore-icon"><ChoreGlyph icon={chore.icon} /></span>
+                  <span className="record-chore-copy"><strong>{chore.name}</strong><small>{chore.category}</small></span>
+                  <strong className="chore-points">{chore.points}<small> 分</small></strong>
+                  <Check size={18} weight="bold" />
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <EmptyState title="还没有可记录的家务" description="先回到家务模块添加一项家务。" />
+        )}
+      </section>
+
+      <div className="complete-dock">
+        <div>
+          <span>{selectedChore ? selectedChore.name : "请选择一项家务"}</span>
+          <strong>
+            {selectedChore && selectedMemberIds.length > 0
+              ? `${selectedMemberIds.length} 人 · 每人 ${formatPoints(selectedChore.points / selectedMemberIds.length)} 分`
+              : "至少选择一位成员"}
+          </strong>
+        </div>
+        <button className="primary-button" type="button" disabled={!selectedChore || selectedMemberIds.length === 0} onClick={() => selectedChore && onComplete(selectedChore, selectedMemberIds)}>
+          完成记录
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ChoresView({ chores, onAdd, onEdit }: { chores: Chore[]; onAdd: () => void; onEdit: (chore: Chore) => void }) {
+  return (
+    <div className="screen screen-enter">
+      <PageHeader kicker="家务维护" title="所有家务" description="维护名称、分类和积分。修改或删除不会影响历史记录。" />
+      <div className="page-action-row">
+        <span>共 {chores.length} 项</span>
+        <button className="secondary-button" type="button" onClick={onAdd}><Plus size={18} weight="bold" />新增家务</button>
+      </div>
+      {chores.length > 0 ? (
+        <div className="chore-list">
+          {chores.map((chore) => (
+            <button className="chore-row" type="button" key={chore.id} onClick={() => onEdit(chore)}>
+              <span className="chore-icon large"><ChoreGlyph icon={chore.icon} size={23} /></span>
+              <span className="chore-row-copy"><strong>{chore.name}</strong><small>{chore.category}</small></span>
+              <strong className="chore-points">{chore.points}<small> 分</small></strong>
+              <PencilSimple size={18} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <EmptyState title="家务列表为空" description="新增一项家务后，就可以开始记录。" />
       )}
     </div>
   );
 }
 
-function ReportsView({ period, onPeriodChange }: { period: Period; onPeriodChange: (period: Period) => void }) {
-  const multiplier = period === "本周" ? 1 : period === "本月" ? 4 : 28;
-  const chenghui = 44 * multiplier;
-  const partner = 32 * multiplier;
+function HistoryView({ records }: { records: ChoreRecord[] }) {
+  const [period, setPeriod] = useState<Period>("本周");
+  const [memberFilter, setMemberFilter] = useState<"全部" | MemberId>("全部");
+  const periodRecords = useMemo(() => records.filter((record) => period === "本周" ? record.daysAgo <= 6 : period === "本月" ? record.daysAgo <= 29 : true), [period, records]);
+  const filteredRecords = memberFilter === "全部" ? periodRecords : periodRecords.filter((record) => record.memberIds.includes(memberFilter));
+  const totals = memberTotalsFor(filteredRecords);
+  const groupedDays = [...new Set(filteredRecords.map((record) => record.daysAgo))].sort((a, b) => a - b);
+
   return (
     <div className="screen screen-enter">
-      <PageHeader kicker="积分报表" title="这一段时间，谁做了什么" description="积分和次数一起看，不让一张总分盖住具体劳动。" />
-      <div className="period-switch" aria-label="报表周期">
-        {(["本周", "本月", "今年"] as Period[]).map((item) => (
-          <button key={item} type="button" className={period === item ? "active" : ""} onClick={() => onPeriodChange(item)}>{item}</button>
+      <PageHeader kicker="记录与报表" title="历史" description="从总分回到每一笔具体劳动，筛选结果会同步更新图表。" />
+      <div className="history-filters">
+        <div className="period-switch" aria-label="时间范围">
+          {(["本周", "本月", "全部"] as Period[]).map((item) => <button key={item} type="button" className={period === item ? "active" : ""} onClick={() => setPeriod(item)}>{item}</button>)}
+        </div>
+        <div className="filter-tabs" aria-label="成员筛选">
+          {(["全部", "chenghui", "partner"] as const).map((value) => {
+            const label = value === "全部" ? "全部成员" : members.find((member) => member.id === value)?.name;
+            return <button key={value} className={memberFilter === value ? "active" : ""} type="button" onClick={() => setMemberFilter(value)}>{label}</button>;
+          })}
+        </div>
+      </div>
+
+      <section className="report-summary" aria-label="成员积分汇总">
+        {members.map((member) => (
+          <div className={`report-number member-${member.id}`} key={member.id}>
+            <span>{member.name}</span><strong>{formatPoints(totals[member.id])}</strong><small>积分</small>
+          </div>
+        ))}
+      </section>
+
+      <WeeklyChart records={filteredRecords} />
+
+      <section className="history-list-section">
+        <div className="section-title-row compact"><div><h2>全部记录</h2><p>{filteredRecords.length} 笔符合筛选</p></div></div>
+        {filteredRecords.length > 0 ? (
+          <div className="record-groups">
+            {groupedDays.map((daysAgo) => {
+              const dayRecords = filteredRecords.filter((record) => record.daysAgo === daysAgo);
+              return <section key={daysAgo}><h3 className="day-heading">{dayLabel(daysAgo)}<span>{dayRecords.length} 笔</span></h3><RecordList records={dayRecords} /></section>;
+            })}
+          </div>
+        ) : (
+          <EmptyState title="没有符合条件的记录" description="调整时间或成员筛选后再看。" />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function WeeklyChart({ records }: { records: ChoreRecord[] }) {
+  const days = [6, 5, 4, 3, 2, 1, 0].map((daysAgo) => {
+    const date = new Date();
+    date.setDate(date.getDate() - daysAgo);
+    const totals = memberTotalsFor(records.filter((record) => record.daysAgo === daysAgo));
+    return { daysAgo, label: "日一二三四五六"[date.getDay()], totals };
+  });
+  const max = Math.max(1, ...days.flatMap((day) => members.map((member) => day.totals[member.id])));
+
+  return (
+    <section className="chart-card" aria-labelledby="trend-title">
+      <div className="chart-heading"><div><h2 id="trend-title">近 7 天趋势</h2><p>按成员实际获得积分</p></div><ChartBar size={23} /></div>
+      <div className="bar-chart" aria-label="近七天双人积分柱状图">
+        {days.map((day) => (
+          <div className="bar-column" key={day.daysAgo}>
+            <div className="bars">
+              {members.map((member) => <i className={`bar member-${member.id}`} key={member.id} style={{ height: `${Math.max(4, day.totals[member.id] / max * 76)}px` }} />)}
+            </div>
+            <span>{day.daysAgo === 0 ? "今" : day.label}</span>
+          </div>
         ))}
       </div>
-      <section className="report-summary">
-        <div className="report-number"><span>程慧</span><strong style={{ color: members[0].color }}>{chenghui}</strong><small>积分</small></div>
-        <div className="report-divider" />
-        <div className="report-number"><span>搭档</span><strong style={{ color: members[1].color }}>{partner}</strong><small>积分</small></div>
-      </section>
-      <section className="chart-card" aria-labelledby="trend-title">
-        <div className="chart-heading"><div><h2 id="trend-title">每日趋势</h2><p>按完成日期统计</p></div><ChartBar size={23} /></div>
-        <div className="bar-chart" aria-label="本周双人积分柱状图">
-          {weeklyScores.map((day) => (
-            <div className="bar-column" key={day.label}>
-              <div className="bars">
-                <i style={{ height: `${day.chenghui * 7}px`, backgroundColor: members[0].color }} />
-                <i style={{ height: `${day.partner * 7}px`, backgroundColor: members[1].color }} />
-              </div>
-              <span>{day.label}</span>
-            </div>
-          ))}
-        </div>
-        <div className="chart-legend"><span><i style={{ backgroundColor: members[0].color }} />程慧</span><span><i style={{ backgroundColor: members[1].color }} />搭档</span></div>
-      </section>
-      <section className="breakdown-section">
-        <div className="section-title-row compact"><div><h2>家务分布</h2><p>按累计积分排序</p></div></div>
-        {[{ name: "厨房", value: 14 }, { name: "清洁", value: 12 }, { name: "衣物", value: 8 }, { name: "整理", value: 6 }].map((item, index) => (
-          <div className="breakdown-row" key={item.name}><span>{index + 1}</span><strong>{item.name}</strong><small>{item.value} 分</small></div>
-        ))}
+      <div className="chart-legend">{members.map((member) => <span key={member.id} className={`member-${member.id}`}><i />{member.name}</span>)}</div>
+    </section>
+  );
+}
+
+function ChoreSheet({ state, onClose, onSubmit, onDelete }: { state: ChoreSheetState; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onDelete: (chore: Chore) => void }) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const chore = state.mode === "edit" ? state.chore : null;
+  return (
+    <div className="sheet-backdrop" role="presentation" onMouseDown={onClose}>
+      <section className="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="chore-sheet-title" onMouseDown={(event) => event.stopPropagation()}>
+        <header className="sheet-header">
+          <div><p className="section-kicker">家务维护</p><h2 id="chore-sheet-title">{chore ? "编辑家务" : "新增家务"}</h2></div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="关闭"><X size={21} /></button>
+        </header>
+        <form className="chore-form" onSubmit={onSubmit}>
+          <label><span>家务名称</span><input name="name" defaultValue={chore?.name} placeholder="例如：擦窗户" autoFocus required /></label>
+          <label><span>分类</span><input name="category" defaultValue={chore?.category} placeholder="例如：清洁" required /></label>
+          <label><span>积分</span><input name="points" type="number" min="0.5" max="99" step="0.5" defaultValue={chore?.points ?? 3} required /></label>
+          <button className="primary-button" type="submit">保存家务</button>
+          {chore && !confirmDelete && <button className="danger-text-button" type="button" onClick={() => setConfirmDelete(true)}>删除这项家务</button>}
+          {chore && confirmDelete && (
+            <div className="delete-confirm"><p>历史记录不会被删除。确定移除“{chore.name}”吗？</p><div><button type="button" onClick={() => setConfirmDelete(false)}>取消</button><button className="danger-button" type="button" onClick={() => onDelete(chore)}>确认删除</button></div></div>
+          )}
+        </form>
       </section>
     </div>
   );
@@ -374,17 +455,23 @@ function PageHeader({ kicker, title, description }: { kicker: string; title: str
   return <header className="page-header"><p className="section-kicker">{kicker}</p><h1>{title}</h1><p>{description}</p></header>;
 }
 
-function RecordList({ records, editable = false, onDelete }: { records: ChoreRecord[]; editable?: boolean; onDelete?: (id: string) => void }) {
+function EmptyState({ title, description }: { title: string; description: string }) {
+  return <div className="empty-state"><CheckSquare size={30} /><h2>{title}</h2><p>{description}</p></div>;
+}
+
+function RecordList({ records }: { records: ChoreRecord[] }) {
   return (
     <div className="record-list">
       {records.map((record) => {
-        const member = members.find((item) => item.id === record.memberId) ?? members[0];
+        const share = pointsForMember(record);
+        const recordMembers = record.memberIds.map((id) => members.find((member) => member.id === id) ?? members[0]);
         return (
           <article className="record-row" key={record.id}>
-            <span className="record-initial" style={{ backgroundColor: `${member.color}18`, color: member.color }}>{member.shortName}</span>
-            <div className="record-copy"><strong>{record.choreName}</strong><span><Clock size={14} />{record.time} · {member.name}</span></div>
-            <strong className="record-points" style={{ color: member.color }}>+{record.points}</strong>
-            {editable && <button className="delete-button" type="button" aria-label={`删除${record.choreName}记录`} onClick={() => onDelete?.(record.id)}><Trash size={18} /></button>}
+            <span className="record-people" aria-label={recordMembers.map((member) => member.name).join("和")}>
+              {recordMembers.map((member) => <i className={`member-${member.id}`} key={member.id}>{member.shortName}</i>)}
+            </span>
+            <span className="record-copy"><strong>{record.choreName}</strong><small><Clock size={14} />{record.time} · {recordMembers.map((member) => member.name).join("、")}</small></span>
+            <span className="record-points"><strong>{formatPoints(record.totalPoints)}</strong><small>{recordMembers.length > 1 ? `每人 ${formatPoints(share)}` : "积分"}</small></span>
           </article>
         );
       })}

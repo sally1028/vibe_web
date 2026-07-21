@@ -20,10 +20,11 @@ export interface ChoreRecord {
   id: string;
   choreId: string;
   choreName: string;
-  memberId: MemberId;
-  points: number;
+  choreCategory: string;
+  memberIds: MemberId[];
+  totalPoints: number;
   time: string;
-  day: "今天" | "昨天";
+  daysAgo: number;
 }
 
 export const members: Member[] = [
@@ -41,19 +42,13 @@ export const initialChores: Chore[] = [
 ];
 
 export const initialRecords: ChoreRecord[] = [
-  { id: "r1", choreId: "dishes", choreName: "洗碗", memberId: "chenghui", points: 3, time: "19:42", day: "今天" },
-  { id: "r2", choreId: "trash", choreName: "倒垃圾", memberId: "partner", points: 2, time: "18:16", day: "今天" },
-  { id: "r3", choreId: "laundry", choreName: "洗衣服", memberId: "chenghui", points: 4, time: "09:20", day: "今天" },
-  { id: "r4", choreId: "floor", choreName: "拖地", memberId: "partner", points: 5, time: "20:08", day: "昨天" },
-  { id: "r5", choreId: "living-room", choreName: "整理客厅", memberId: "chenghui", points: 3, time: "16:35", day: "昨天" },
-];
-
-export const weeklyScores = [
-  { label: "一", chenghui: 5, partner: 3 },
-  { label: "二", chenghui: 3, partner: 6 },
-  { label: "三", chenghui: 8, partner: 4 },
-  { label: "四", chenghui: 4, partner: 7 },
-  { label: "五", chenghui: 7, partner: 2 },
-  { label: "六", chenghui: 10, partner: 8 },
-  { label: "日", chenghui: 7, partner: 2 },
+  { id: "r1", choreId: "dishes", choreName: "洗碗", choreCategory: "厨房", memberIds: ["chenghui", "partner"], totalPoints: 3, time: "19:42", daysAgo: 0 },
+  { id: "r2", choreId: "trash", choreName: "倒垃圾", choreCategory: "日常", memberIds: ["partner"], totalPoints: 2, time: "18:16", daysAgo: 0 },
+  { id: "r3", choreId: "laundry", choreName: "洗衣服", choreCategory: "衣物", memberIds: ["chenghui"], totalPoints: 4, time: "09:20", daysAgo: 0 },
+  { id: "r4", choreId: "floor", choreName: "拖地", choreCategory: "清洁", memberIds: ["partner"], totalPoints: 5, time: "20:08", daysAgo: 1 },
+  { id: "r5", choreId: "living-room", choreName: "整理客厅", choreCategory: "整理", memberIds: ["chenghui", "partner"], totalPoints: 3, time: "16:35", daysAgo: 1 },
+  { id: "r6", choreId: "bathroom", choreName: "清洁卫生间", choreCategory: "清洁", memberIds: ["chenghui"], totalPoints: 6, time: "11:10", daysAgo: 3 },
+  { id: "r7", choreId: "dishes", choreName: "洗碗", choreCategory: "厨房", memberIds: ["partner"], totalPoints: 3, time: "20:26", daysAgo: 4 },
+  { id: "r8", choreId: "laundry", choreName: "洗衣服", choreCategory: "衣物", memberIds: ["chenghui", "partner"], totalPoints: 4, time: "10:05", daysAgo: 6 },
+  { id: "r9", choreId: "trash", choreName: "倒垃圾", choreCategory: "日常", memberIds: ["chenghui"], totalPoints: 2, time: "19:02", daysAgo: 12 },
 ];

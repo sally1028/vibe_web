@@ -1,9 +1,18 @@
-import { HouseholdDemo, TabId } from "@/components/household-demo";
+import { redirect } from "next/navigation";
+import { HouseholdApp } from "@/components/household-app";
+import { loadHouseholdAppData } from "@/lib/data/household";
+import { createClient } from "@/lib/supabase/server";
+import { hasSupabaseEnv } from "@/lib/supabase/config";
 
-const validTabs: TabId[] = ["today", "chores", "records", "reports"];
+export const dynamic = "force-dynamic";
 
-export default async function Home({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  const { tab } = await searchParams;
-  const initialTab = validTabs.includes(tab as TabId) ? (tab as TabId) : "today";
-  return <HouseholdDemo initialTab={initialTab} />;
+export default async function Home() {
+  if (!hasSupabaseEnv()) redirect("/login");
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  const userId = data?.claims?.sub;
+  if (!userId) redirect("/login");
+  const appData = await loadHouseholdAppData(supabase, userId);
+  if (!appData) redirect("/onboarding");
+  return <HouseholdApp key={JSON.stringify(appData)} initialData={appData} />;
 }
