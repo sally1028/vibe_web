@@ -4,7 +4,7 @@
 
 - Build a mobile-first household collaboration web app.
 - The current milestone upgrades the frontend demo to a locally integrated Supabase persistence version.
-- Supabase provides email magic-link authentication, PostgreSQL persistence, household-scoped RLS, RPC transactions, and Realtime synchronization.
+- Supabase provides email-and-password authentication, PostgreSQL persistence, household-scoped RLS, RPC transactions, and Realtime synchronization.
 - Do not add public deployment, domains, CI/CD, third-party authentication providers, or unrelated backend services until explicitly approved.
 
 ## Product Behavior
@@ -33,6 +33,7 @@
 - `lib/data/`: page-facing data access interfaces and Supabase implementations.
 - `supabase/migrations/`: database schema, constraints, RLS, RPC, Realtime authorization, and triggers; migrations are the schema source of truth.
 - `supabase/tests/`: transactional SQL tests for database permissions and business invariants.
+- `docs/`: project-facing current-state documentation; use lowercase kebab-case filenames and label historical plans clearly.
 - Use kebab-case filenames and PascalCase React component names.
 - Keep mock data isolated from UI components so a later data layer can replace it without rewriting screens.
 - Name migrations with a UTC timestamp prefix and a concise snake_case purpose; never edit an applied migration, add a forward migration instead.

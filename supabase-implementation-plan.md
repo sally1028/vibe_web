@@ -1,8 +1,8 @@
 # PostgreSQL + Supabase 正式数据版实施计划
 
-> 状态：待实施
-> 当前阶段：前端 demo 已完成，Supabase 免费项目已创建
-> 实施原则：每个阶段完成验证后再进入下一阶段
+> 状态：历史计划，保留用于追溯实施思路。
+> 当前事实以 `README.md`、`docs/architecture.md`、`AGENTS.md` 和 `supabase/migrations/` 为准。
+> 本文中未勾选的阶段项不代表当前代码未实现；不要把本文当作验收清单或当前状态文档。
 
 ## 目标
 

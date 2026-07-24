@@ -7,15 +7,35 @@ function messagePath(message: string) {
   return `/onboarding?error=${encodeURIComponent(message)}`;
 }
 
+function validDisplayName(value: unknown) {
+  const displayName = typeof value === "string" ? value.trim() : "";
+  return displayName && displayName.length <= 30 ? displayName : null;
+}
+
+export async function ensureProfile(): Promise<{ ok: true } | { ok: false; message: string }> {
+  const supabase = await createClient();
+  const [{ data: claimsData }, { data: userData }] = await Promise.all([
+    supabase.auth.getClaims(),
+    supabase.auth.getUser(),
+  ]);
+  const userId = claimsData?.claims?.sub;
+  const displayName = validDisplayName(userData.user?.user_metadata.display_name);
+  if (!userId) return { ok: false, message: "登录状态已失效，请重新登录。" };
+  if (!displayName) return { ok: false, message: "找不到注册时的显示名称，请重新注册。" };
+  const { error } = await supabase.from("profiles").insert({ id: userId, display_name: displayName });
+  if (error && error.code !== "23505") return { ok: false, message: "创建个人资料失败，请重试。" };
+  return { ok: true };
+}
+
 export async function saveProfile(formData: FormData) {
-  const displayName = String(formData.get("displayName") ?? "").trim();
-  if (!displayName || displayName.length > 30) redirect(messagePath("显示名称需为 1—30 个字符"));
+  const displayName = validDisplayName(formData.get("displayName"));
+  if (!displayName) redirect(messagePath("显示名称需为 1–30 个字符"));
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
   const userId = data?.claims?.sub;
   if (!userId) redirect("/login?error=session_expired");
   const { error } = await supabase.from("profiles").insert({ id: userId, display_name: displayName });
-  if (error) redirect(messagePath("保存名称失败，请重试"));
+  if (error && error.code !== "23505") redirect(messagePath("保存名称失败，请重试"));
   redirect("/onboarding");
 }
 
